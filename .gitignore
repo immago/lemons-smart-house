@@ -1,0 +1,28 @@
+# ---- PlatformIO ----
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# ---- Артефакты сборки ----
+*.o
+*.a
+*.elf
+*.bin
+*.map
+*.d
+*.bak
+CMakeListsPrivate.txt
+cmake-build-*/
+
+# ---- VS Code ----
+.vscode/.browse.c_cpp.log
+.vscode/c_cpp_properties.json
+.vscode/ipch/
+.vscode/*.log
+
+# ---- ОС / редакторы ----
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~

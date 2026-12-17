@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f1720">
+<title>Домик Лимона — увлажнитель</title>
+<style>
+  :root {
+    --bg: #0f1720; --card: #1a2530; --card2: #16202b;
+    --accent: #ffd54a; --green: #3ddc84; --red: #ff6b6b;
+    --text: #e8eef4; --muted: #8fa3b8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 1.25rem; margin: 0; }
+  h1 span { color: var(--accent); }
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin: 6px 0 18px; }
+  .gear {
+    border: 0; width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+    background: #2a3644; color: var(--text);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .gear:active { transform: scale(.95); }
+  .gear svg { width: 22px; height: 22px; fill: currentColor; }
+  .back {
+    border: 0; border-radius: 12px; padding: 10px 14px; font-size: .95rem; font-weight: 600;
+    background: #2a3644; color: var(--text); cursor: pointer;
+  }
+  .field { background: var(--card); border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
+  .field label { display: block; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
+  .field input {
+    width: 100%; border: 0; border-radius: 10px; background: #2a3644; color: var(--text);
+    padding: 12px; font-size: 1rem;
+  }
+  .field input:focus { outline: 2px solid var(--accent); }
+  .save-btn {
+    width: 100%; border: 0; border-radius: 12px; padding: 12px 0; font-size: 1rem; font-weight: 600;
+    background: var(--green); color: #08210f; cursor: pointer;
+  }
+  .save-btn:active { transform: scale(.98); }
+  .toast {
+    position: fixed; top: 12px; left: 50%; z-index: 100;
+    transform: translate(-50%, -160%); transition: transform .3s ease;
+    max-width: min(92vw, 440px); text-align: center;
+    background: #2a3644; color: var(--text); font-size: .9rem; font-weight: 600;
+    padding: 10px 18px; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.45);
+  }
+  .toast.show { transform: translate(-50%, 0); }
+  .toast.ok  { border-left: 4px solid var(--green); }
+  .toast.err { border-left: 4px solid var(--red); }
+  h2 { font-size: .95rem; color: var(--muted); text-transform: uppercase;
+       letter-spacing: .06em; margin: 24px 0 10px; }
+
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .card { background: var(--card); border-radius: 16px; padding: 16px 12px; text-align: center; }
+  .card .value { font-size: 2.3rem; font-weight: 700; line-height: 1.1; }
+  .card .unit  { font-size: 1rem; color: var(--muted); }
+  .card .label { color: var(--muted); font-size: .85rem; margin-top: 6px; }
+
+  .status {
+    grid-column: 1 / -1; background: var(--card); border-radius: 16px;
+    padding: 14px 16px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .status .label { color: var(--muted); }
+  .pill {
+    padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: .95rem;
+    background: #2a3644; color: var(--muted); transition: all .25s;
+  }
+  .pill.on  { background: rgba(61,220,132,.15); color: var(--green); }
+  .pill.off { background: rgba(255,107,107,.12); color: var(--red); }
+
+  /* ---- единая шкала порогов (стиль Home Assistant) ---- */
+  .scale-card { background: var(--card); border-radius: 16px; padding: 16px 16px 12px; }
+  .scale-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
+  .scale-head .sv { text-align: center; }
+  .scale-head .num { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
+  .scale-head .cap { color: var(--muted); font-size: .78rem; margin-top: 2px; }
+
+  .scale { position: relative; height: 64px; margin: 0 16px; touch-action: none; }
+  .track {
+    position: absolute; left: 0; right: 0; top: 50%; height: 8px;
+    transform: translateY(-50%); border-radius: 4px; background: #2a3644;
+  }
+  .band {
+    position: absolute; top: 50%; height: 8px; transform: translateY(-50%);
+    border-radius: 4px; background: linear-gradient(90deg,
+      rgba(61,220,132,.30), rgba(61,220,132,.55));
+  }
+  .marker {
+    position: absolute; top: 20px; bottom: 16px; width: 2px;
+    background: rgba(255,255,255,.9); transform: translateX(-50%); z-index: 1;
+  }
+  .marker .mval {
+    position: absolute; top: -20px; left: 50%; transform: translateX(-50%);
+    font-size: .72rem; font-weight: 600; color: var(--text);
+    background: #2a3644; padding: 2px 7px; border-radius: 6px; white-space: nowrap;
+  }
+  .handle {
+    position: absolute; top: 50%; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--accent); border: 3px solid #0f1720;
+    box-shadow: 0 0 0 2px rgba(255,213,74,.35);
+    transform: translate(-50%, -50%); cursor: grab; z-index: 2; touch-action: none;
+  }
+  .handle:active { cursor: grabbing; }
+  .handle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+  .ticks { display: flex; justify-content: space-between; margin: 2px 16px 0;
+           color: var(--muted); font-size: .7rem; }
+
+  .modes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .modes button {
+    border: 0; border-radius: 12px; padding: 12px 0; font-size: 1rem; font-weight: 600;
+    background: #2a3644; color: var(--text); cursor: pointer; transition: background .2s;
+  }
+  .modes button.active { background: var(--accent); color: #1a1a1a; }
+
+  /* ---- вкладки ---- */
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 18px; }
+  .tabs button {
+    border: 0; border-radius: 12px; padding: 10px 8px; font-size: .95rem; font-weight: 600;
+    background: var(--card); color: var(--muted); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .tabs button svg { width: 18px; height: 18px; fill: currentColor; }
+  .tabs button.active { background: var(--accent); color: #1a1a1a; }
+
+  /* ---- вкладка подсветки ---- */
+  .led-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .led-preview {
+    width: 56px; height: 56px; border-radius: 50%;
+    background: #101820; border: 3px solid #2a3644; transition: all .2s;
+  }
+  .led-field { margin-bottom: 14px; }
+  .led-field .name { display: block; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
+  .led-field .name b { color: var(--accent); }
+  .led-field input[type=color] {
+    width: 100%; height: 44px; border: 0; border-radius: 10px;
+    background: #2a3644; padding: 4px; cursor: pointer;
+  }
+  .led-field input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); }
+
+  #offline { text-align: center; color: var(--red); margin-top: 12px; display: none; }
+</style>
+</head>
+<body>
+<div id="toast" class="toast" role="status"></div>
+<main>
+<header class="topbar">
+    <h1>🍋 <span>Домик Лимона</span></h1>
+    <button class="gear" id="btnSettings" aria-label="Настройки" title="Настройки">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>
+    </button>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="humid" class="active">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>
+      Увлажнитель
+    </button>
+    <button data-tab="light">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>
+      Подсветка
+    </button>
+  </nav>
+
+  <div id="page-main">
+  <section class="cards">
+    <div class="card">
+      <div class="value" id="temp">--</div>
+      <div class="unit">°C</div>
+      <div class="label">Температура</div>
+    </div>
+    <div class="card">
+      <div class="value" id="hum">--</div>
+      <div class="unit">%</div>
+      <div class="label">Влажность</div>
+    </div>
+    <div class="status">
+      <span class="label">Увлажнитель</span>
+      <span class="pill" id="relay">…</span>
+    </div>
+  </section>
+
+  <h2>Пороги влажности</h2>
+  <div class="scale-card">
+    <div class="scale-head">
+      <div class="sv"><span class="num" id="onVal">55</span>%
+        <div class="cap">включить, если ниже</div></div>
+      <div class="sv"><span class="num" id="offVal">65</span>%
+        <div class="cap">выключить, если выше</div></div>
+    </div>
+
+    <div class="scale" id="scale">
+      <div class="track"></div>
+      <div class="band" id="band"></div>
+      <div class="marker" id="marker" style="display:none">
+        <div class="mval" id="mval">--%</div>
+      </div>
+      <div class="handle" id="hOn"  style="left:55%" tabindex="0" role="slider"
+           aria-label="Влажность включения" aria-valuemin="25" aria-valuemax="85" aria-valuenow="55"></div>
+      <div class="handle" id="hOff" style="left:65%" tabindex="0" role="slider"
+           aria-label="Влажность выключения" aria-valuemin="25" aria-valuemax="85" aria-valuenow="65"></div>
+    </div>
+    <div class="ticks"><span>25</span><span>40</span><span>55</span><span>70</span><span>85</span></div>
+  </div>
+
+  <h2>Режим работы</h2>
+  <div class="modes">
+    <button data-mode="auto">Авто</button>
+    <button data-mode="on">Вкл.</button>
+    <button data-mode="off">Выкл.</button>
+  </div>
+
+  <div id="offline">Нет связи с устройством…</div>
+  </div><!-- /page-main -->
+
+  <div id="page-light" style="display:none">
+    <h2>Подсветка WS2812B</h2>
+    <div class="scale-card">
+      <div class="led-row">
+        <div class="led-preview" id="ledPreview"></div>
+        <button class="pill" id="ledPower">выкл.</button>
+      </div>
+      <div class="led-field">
+        <span class="name">Цвет (оба диода синхронно)</span>
+        <input type="color" id="ledColor" value="#ffffff">
+      </div>
+      <div class="led-field">
+        <span class="name">Яркость: <b id="brightVal">80</b>%</span>
+        <input type="range" id="ledBright" min="1" max="100" value="80">
+      </div>
+    </div>
+  </div><!-- /page-light -->
+
+  <div id="page-settings" style="display:none">
+  <header class="topbar">
+    <button class="back" id="btnBack">← Назад</button>
+    <h1>Настройки</h1>
+  </header>
+
+  <h2>Wi-Fi точка доступа</h2>
+  <div class="field">
+    <label for="ssid">Имя точки доступа (SSID)</label>
+    <input type="text" id="ssid" maxlength="32" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="apPass">Пароль (минимум 8 символов, пусто — без пароля)</label>
+    <input type="text" id="apPass" maxlength="63" autocomplete="off">
+  </div>
+  <button class="save-btn" id="saveWifi">Сохранить и перезапустить</button>
+</div>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var elTemp = $('temp'), elHum = $('hum'), elRelay = $('relay');
+  var offline = $('offline');
+  var scale = $('scale'), band = $('band'), marker = $('marker'), mval = $('mval');
+  var hOn = $('hOn'), hOff = $('hOff');
+  var elOnVal = $('onVal'), elOffVal = $('offVal');
+
+  var MIN = 25, MAX = 85, GAP = 2;
+  var on = 55, off = 65;
+  var editing = false;      // пользователь двигает ползунки
+  var saveTimer = null;
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  // ---- всплывающее уведомление сверху ----
+  var toastEl = $('toast'), toastTimer = null;
+  function showToast(text, kind) {
+    toastEl.textContent = text;
+    toastEl.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2500);
+  }
+
+  // шкала показывает только диапазон 25–85 %
+  function toPos(v)   { return (v - MIN) / (MAX - MIN) * 100; }
+  function fromPos(p) { return MIN + p / 100 * (MAX - MIN); }
+
+  function render() {
+    hOn.style.left  = toPos(on) + '%';
+    hOff.style.left = toPos(off) + '%';
+    band.style.left  = toPos(on) + '%';
+    band.style.width = (toPos(off) - toPos(on)) + '%';
+    elOnVal.textContent = on;
+    elOffVal.textContent = off;
+    hOn.setAttribute('aria-valuenow', on);
+    hOff.setAttribute('aria-valuenow', off);
+  }
+
+  function valueFromEvent(e) {
+    var r = scale.getBoundingClientRect();
+    var pos = clamp((e.clientX - r.left) / r.width * 100, 0, 100);
+    return clamp(Math.round(fromPos(pos)), MIN, MAX);
+  }
+
+  function applyDrag(handle, isOn, v) {
+    if (isOn) on = clamp(v, MIN, off - GAP);
+    else      off = clamp(v, on + GAP, MAX);
+    render();
+  }
+
+  function bindHandle(handle, isOn) {
+    handle.addEventListener('pointerdown', function (e) {
+      editing = true;
+      handle.setPointerCapture(e.pointerId);
+      handle.focus();
+      applyDrag(handle, isOn, valueFromEvent(e));
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', function (e) {
+      if (!editing) return;
+      applyDrag(handle, isOn, valueFromEvent(e));
+      scheduleSave();
+    });
+    function end() { if (editing) { editing = false; scheduleSave(); } }
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('keydown', function (e) {
+      var step = 0;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') step = -1;
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') step = 1;
+      else if (e.key === 'PageDown') step = -5;
+      else if (e.key === 'PageUp') step = 5;
+      if (!step) return;
+      e.preventDefault();
+      applyDrag(handle, isOn, (isOn ? on : off) + step);
+      scheduleSave();
+    });
+  }
+  bindHandle(hOn, true);
+  bindHandle(hOff, false);
+
+  // ---- автосохранение с задержкой ----
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 600);
+  }
+  function saveNow() {
+    fetch('api/config?on=' + on + '&off=' + off, { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) showToast('Настройки сохранены ✓', 'ok');
+        else showToast(d.error || 'Ошибка сохранения', 'err');
+      })
+      .catch(function () {
+        showToast('Нет связи с устройством', 'err');
+      });
+  }
+
+  // ---- статус ----
+  function setRelayPill(state) {
+    elRelay.textContent = state ? 'ВКЛ' : 'выкл.';
+    elRelay.className = 'pill ' + (state ? 'on' : 'off');
+  }
+  function highlightMode(m) {
+    document.querySelectorAll('.modes button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.mode === m);
+    });
+  }
+
+  function refresh() {
+    fetch('api/status', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        offline.style.display = 'none';
+        elTemp.textContent = (d.temp === null) ? '--' : d.temp.toFixed(1);
+        elHum.textContent  = (d.hum  === null) ? '--' : d.hum.toFixed(1);
+        setRelayPill(d.relay);
+        highlightMode(d.mode);
+        // маркер текущей влажности на шкале
+        if (d.hum === null) {
+          marker.style.display = 'none';
+        } else {
+          marker.style.display = '';
+          marker.style.left = toPos(clamp(d.hum, MIN, MAX)) + '%';
+          mval.textContent = Math.round(d.hum) + '%';
+        }
+        // не перезаписываем ползунки, пока пользователь их двигает
+        if (!editing) {
+          on  = clamp(Math.round(d.humOn),  MIN, MAX);
+          off = clamp(Math.round(d.humOff), MIN, MAX);
+          render();
+        }
+      })
+      .catch(function () {
+        offline.style.display = 'block';
+      });
+  }
+
+  document.querySelectorAll('.modes button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      fetch('api/mode?m=' + b.dataset.mode, { cache: 'no-store' })
+        .then(refresh)
+        .catch(function () { offline.style.display = 'block'; });
+    });
+  });
+
+  // ---- вкладки и страницы ----
+  var curTab = 'humid';
+  function showPage(name) {
+    $('page-main').style.display     = name === 'humid'    ? '' : 'none';
+    $('page-light').style.display    = name === 'light'    ? '' : 'none';
+    $('page-settings').style.display = name === 'settings' ? '' : 'none';
+    document.querySelector('.tabs').style.display = name === 'settings' ? 'none' : '';
+    if (name === 'light' && !ledLoaded) loadLed();
+  }
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      curTab = b.dataset.tab;
+      document.querySelectorAll('.tabs button').forEach(function (x) {
+        x.classList.toggle('active', x === b);
+      });
+      showPage(curTab);
+    });
+  });
+
+  // ---- настройки Wi-Fi ----
+  $('btnSettings').addEventListener('click', function () {
+    showPage('settings');
+    fetch('api/wifi', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { $('ssid').value = d.ssid || ''; $('apPass').value = d.pass || ''; })
+      .catch(function () { showToast('Нет связи с устройством', 'err'); });
+  });
+  $('btnBack').addEventListener('click', function () {
+    showPage(curTab);
+    refresh();
+  });
+
+  // ---- подсветка WS2812B (два диода синхронно) ----
+  var ledOn = false, ledR = 255, ledG = 255, ledB = 255, ledBright = 80;
+  var ledLoaded = false, ledTimer = null;
+
+  function hexToRgb(hex) {
+    var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+    return m ? { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) }
+             : { r: 255, g: 255, b: 255 };
+  }
+  function rgbToHex(r, g, b) {
+    function h(v) { var s = v.toString(16); return s.length < 2 ? '0' + s : s; }
+    return '#' + h(r) + h(g) + h(b);
+  }
+  function renderLed() {
+    var pv = $('ledPreview');
+    if (ledOn) {
+      pv.style.background = 'rgb(' + ledR + ',' + ledG + ',' + ledB + ')';
+      pv.style.boxShadow = '0 0 22px rgba(' + ledR + ',' + ledG + ',' + ledB + ',.55)';
+    } else {
+      pv.style.background = '#101820';
+      pv.style.boxShadow = 'none';
+    }
+    var p = $('ledPower');
+    p.textContent = ledOn ? 'ВКЛ' : 'выкл.';
+    p.className = 'pill ' + (ledOn ? 'on' : 'off');
+    $('brightVal').textContent = ledBright;
+  }
+  function sendLed() {
+    clearTimeout(ledTimer);
+    ledTimer = setTimeout(function () {
+      fetch('api/led?on=' + (ledOn ? 1 : 0) + '&r=' + ledR + '&g=' + ledG +
+            '&b=' + ledB + '&bright=' + ledBright, { cache: 'no-store' })
+        .catch(function () { showToast('Нет связи с устройством', 'err'); });
+    }, 250);
+  }
+  function loadLed() {
+    fetch('api/led', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || typeof d.on !== 'boolean' || typeof d.r !== 'number') return;
+        ledOn = d.on; ledR = d.r; ledG = d.g; ledB = d.b; ledBright = d.bright;
+        ledLoaded = true;
+        $('ledColor').value = rgbToHex(ledR, ledG, ledB);
+        $('ledBright').value = ledBright;
+        renderLed();
+      })
+      .catch(function () { showToast('Нет связи с устройством', 'err'); });
+  }
+
+  $('ledPower').addEventListener('click', function () {
+    ledOn = !ledOn; renderLed(); sendLed();
+  });
+  $('ledColor').addEventListener('input', function () {
+    var c = hexToRgb(this.value);
+    ledR = c.r; ledG = c.g; ledB = c.b;
+    renderLed(); sendLed();
+  });
+  $('ledBright').addEventListener('input', function () {
+    ledBright = +this.value; renderLed(); sendLed();
+  });
+  $('saveWifi').addEventListener('click', function () {
+    var ssid = $('ssid').value.trim();
+    var pass = $('apPass').value;
+    if (!ssid) {
+      showToast('Введите имя точки доступа', 'err');
+      return;
+    }
+    fetch('api/wifi?ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent(pass),
+          { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) {
+          showToast('Сохранено ✓. Перезапускаюсь — подключитесь к сети «' + ssid + '»', 'ok');
+        } else {
+          showToast(d.error || 'Ошибка', 'err');
+        }
+      })
+      .catch(function () { showToast('Нет связи с устройством', 'err'); });
+  });
+
+  render();
+  refresh();
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>
