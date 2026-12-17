@@ -48,6 +48,11 @@ String apSsid = "Lemon home AP";
 String apPass = "lemon1234";   // минимум 8 символов; пусто — открытая сеть
 // Веб-интерфейс после подключения: http://192.168.4.1
 
+// Режим Wi-Fi: "ap" — точка доступа; "sta" — подключение к внешней сети
+String wifiMode = "ap";
+String staSsid = "";
+String staPass = "";
+
 const uint32_t SENSOR_INTERVAL_MS = 2000;  // период опроса датчика
 
 // ---------------------- Состояние ----------------------
@@ -72,10 +77,22 @@ bool       relayOn  = false;
 bool  ledOn = false;
 uint8_t ledR = 255, ledG = 255, ledB = 255;
 uint8_t ledBrightPct = 80;     // 1..100
+uint8_t ledMode = 0;           // 0 — статичный цвет, 1 — спектр, 2 — дискотека
+uint8_t ledSpeedPct = 50;      // 1..100 — скорость смены спектра
+uint8_t ledInterval10 = 10;    // 3..30 — интервал дискотеки в 0.1 с (0.3..3.0 с)
+float   hueFloat = 0;          // тон для спектр/дискотеки
+uint32_t lastHueTick = 0, lastStepMs = 0;
 
 float curTemp = NAN;
 float curHum  = NAN;
 uint32_t lastReadMs = 0;
+
+// Состояние Wi-Fi
+enum WifiState { WS_AP, WS_STA_CONNECTING, WS_STA_CONNECTED };
+WifiState      wifiState = WS_AP;
+bool           apActive  = false;
+uint32_t       staStartMs = 0;
+const uint32_t STA_TIMEOUT_MS = 60000;   // 1 минута до отката в точку доступа
 
 // ---------------------- Управление ----------------------
 static void applyRelay() {
@@ -111,9 +128,11 @@ static void saveConfig() {
         Serial.println(F("Не удалось сохранить config.json"));
         return;
     }
-    f.printf("{\"humOn\":%.1f,\"humOff\":%.1f,\"ssid\":\"%s\",\"pass\":\"%s\",\"mode\":\"%s\"}",
+    f.printf("{\"humOn\":%.1f,\"humOff\":%.1f,\"ssid\":\"%s\",\"pass\":\"%s\",\"mode\":\"%s\","
+             "\"wifiMode\":\"%s\",\"staSsid\":\"%s\",\"staPass\":\"%s\"}",
              humOn, humOff, jsonEscape(apSsid).c_str(), jsonEscape(apPass).c_str(),
-             modeStr(mode));
+             modeStr(mode), wifiMode.c_str(),
+             jsonEscape(staSsid).c_str(), jsonEscape(staPass).c_str());
     f.close();
 }
 
@@ -150,6 +169,11 @@ static void loadConfig() {
     if (readString(content, "pass", pass) && pass.length() <= 63) apPass = pass;
     String mstr;
     if (readString(content, "mode", mstr)) mode = modeFromStr(mstr);
+    String wm;
+    if (readString(content, "wifiMode", wm)) wifiMode = (wm == "sta") ? "sta" : "ap";
+    String sSsid, sPass;
+    if (readString(content, "staSsid", sSsid) && sSsid.length() <= 32) staSsid = sSsid;
+    if (readString(content, "staPass", sPass) && sPass.length() <= 63) staPass = sPass;
     Serial.printf("Загружены пороги: humOn=%.0f%%, humOff=%.0f%%, режим=%s\n",
                   humOn, humOff, modeStr(mode));
 }
@@ -169,7 +193,15 @@ static String statusJson() {
     s += (mode == MODE_AUTO) ? "auto" : (mode == MODE_ON) ? "on" : "off";
     s += "\",\"humOn\":";  appendFloat(s, humOn);
     s += ",\"humOff\":";   appendFloat(s, humOff);
-    s += "}";
+    s += ",\"wifiMode\":\"" + wifiMode + "\"";
+    s += ",\"wifiState\":\"";
+    s += (wifiState == WS_STA_CONNECTED) ? "connected" :
+         (wifiState == WS_STA_CONNECTING) ? "connecting" : "ap";
+    s += "\",\"staSsid\":\"" + jsonEscape(staSsid) + "\"";
+    s += ",\"ip\":\"";
+    s += (wifiState == WS_STA_CONNECTED) ? WiFi.localIP().toString()
+                                           : WiFi.softAPIP().toString();
+    s += "\"}";
     return s;
 }
 
@@ -243,7 +275,130 @@ static void handleWifi() {
     server.send(200, "application/json", s);
 }
 
+// ---------------------- Режимы Wi-Fi ----------------------
+static void apOn() {
+    if (apActive) return;
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP(apSsid.c_str(), apPass.c_str());
+    apActive = true;
+    Serial.printf("AP: %s  http://%s\n",
+                  apSsid.c_str(), WiFi.softAPIP().toString().c_str());
+}
+
+static void apOff() {
+    if (!apActive) return;
+    WiFi.softAPdisconnect(true);
+    apActive = false;
+}
+
+static void staBegin() {
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.begin(staSsid.c_str(), staPass.c_str());
+    wifiState = WS_STA_CONNECTING;
+    staStartMs = millis();
+}
+
+// Вызывается из loop(): отслеживание подключения и откат в AP через 1 минуту
+static void updateWifi() {
+    if (wifiState == WS_STA_CONNECTING) {
+        if (WiFi.status() == WL_CONNECTED) {
+            wifiState = WS_STA_CONNECTED;
+            apOff();                     // сеть найдена — точка доступа не нужна
+            Serial.printf("Подключено к %s, IP %s\n",
+                          staSsid.c_str(), WiFi.localIP().toString().c_str());
+        } else if (millis() - staStartMs >= STA_TIMEOUT_MS) {
+            // запомненную сеть за минуту не нашли — переходим в режим точки доступа
+            WiFi.disconnect();
+            apOn();
+            wifiMode = "ap";
+            wifiState = WS_AP;
+            saveConfig();
+            Serial.println(F("Сеть Wi-Fi не найдена — работаю точкой доступа"));
+        }
+    } else if (wifiState == WS_STA_CONNECTED && WiFi.status() != WL_CONNECTED) {
+        // связь потеряна: пробуем снова, AP включаем, чтобы не потерять настройки
+        apOn();
+        staBegin();
+    }
+}
+
+// GET /api/wifi/scan — список найденных сетей
+static void handleWifiScan() {
+    int n = WiFi.scanNetworks();
+    String s = "[";
+    for (int i = 0; i < n; i++) {
+        if (i) s += ",";
+        s += "{\"ssid\":\"" + jsonEscape(WiFi.SSID(i)) +
+             "\",\"rssi\":" + String(WiFi.RSSI(i)) +
+             ",\"enc\":" + (WiFi.encryptionType(i) == ENC_TYPE_NONE ? "false" : "true") + "}";
+    }
+    s += "]";
+    WiFi.scanDelete();
+    server.send(200, "application/json", s);
+}
+
+// GET/POST /api/wifi/mode?m=ap|sta
+static void handleWifiMode() {
+    String m = server.arg("m");
+    if (m == "ap") {
+        wifiMode = "ap";
+        wifiState = WS_AP;
+        WiFi.disconnect();
+        apOn();
+        saveConfig();
+        server.send(200, "application/json", "{\"ok\":true}");
+    } else if (m == "sta") {
+        if (staSsid.isEmpty()) {
+            server.send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"сеть не настроена\"}");
+            return;
+        }
+        wifiMode = "sta";
+        apOn();          // на время попытки подключения держим настройки доступными
+        staBegin();
+        saveConfig();
+        server.send(200, "application/json", "{\"ok\":true}");
+    } else {
+        server.send(400, "application/json", "{\"ok\":false}");
+    }
+}
+
+// GET/POST /api/wifi/sta?ssid=..&pass=.. — сохранить сеть и подключиться
+static void handleWifiSta() {
+    if (server.hasArg("ssid")) {
+        String ssid = server.arg("ssid");
+        String pass = server.arg("pass");
+        if (ssid.isEmpty() || ssid.length() > 32) {
+            server.send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"SSID: от 1 до 32 символов\"}");
+            return;
+        }
+        if (pass.length() > 0 && pass.length() < 8) {
+            server.send(400, "application/json",
+                        "{\"ok\":false,\"error\":\"пароль: минимум 8 символов\"}");
+            return;
+        }
+        staSsid = ssid;
+        staPass = pass;
+        wifiMode = "sta";
+        apOn();
+        staBegin();
+        saveConfig();
+        server.send(200, "application/json", "{\"ok\":true}");
+        return;
+    }
+    String s = "{\"ssid\":\"" + jsonEscape(staSsid) + "\"}";
+    server.send(200, "application/json", s);
+}
+
 // ---------------------- WS2812B ----------------------
+static void writePixels(uint8_t r, uint8_t g, uint8_t b) {
+    for (uint8_t i = 0; i < LED_COUNT; i++) {
+        leds.setPixelColor(i, r, g, b);   // оба диода одинаковые
+    }
+    leds.show();
+}
+
 static void applyLeds() {
     uint8_t r = 0, g = 0, b = 0;
     if (ledOn) {
@@ -251,20 +406,67 @@ static void applyLeds() {
         g = (uint8_t)(((uint16_t)ledG * ledBrightPct) / 100);
         b = (uint8_t)(((uint16_t)ledB * ledBrightPct) / 100);
     }
-    for (uint8_t i = 0; i < LED_COUNT; i++) {
-        leds.setPixelColor(i, r, g, b);   // оба диода одинаковые
-    }
-    leds.show();
+    writePixels(r, g, b);
 }
 
-// GET /api/led — состояние; GET/POST /api/led?on=&r=&g=&b=&bright= — установка
+static void hsvToRgb8(float h, float s, float v,
+                      uint8_t &r, uint8_t &g, uint8_t &b) {
+    float c = v * s;
+    float x = c * (1 - fabs(fmod(h / 60.0f, 2.0f) - 1));
+    float m = v - c;
+    float rf = 0, gf = 0, bf = 0;
+    if (h < 60)       { rf = c; gf = x; }
+    else if (h < 120) { rf = x; gf = c; }
+    else if (h < 180) { gf = c; bf = x; }
+    else if (h < 240) { gf = x; bf = c; }
+    else if (h < 300) { rf = x; bf = c; }
+    else              { rf = c; bf = x; }
+    r = (uint8_t)((rf + m) * 255);
+    g = (uint8_t)((gf + m) * 255);
+    b = (uint8_t)((bf + m) * 255);
+}
+
+// Анимация для режимов спектр/дискотека; вызывается из loop()
+static void updateLedAnimation() {
+    if (!ledOn || ledMode == 0) return;
+    uint32_t now = millis();
+
+    if (ledMode == 1) {                    // спектр: плавный бег тона
+        if (now - lastHueTick < 50) return;      // кадр 20 Гц
+        lastHueTick = now;
+        // скорость 1..100 -> 2..120 градусов/сек
+        float degPerSec = 2.0f + (ledSpeedPct - 1) * (118.0f / 99.0f);
+        hueFloat += degPerSec * 0.05f;
+        if (hueFloat >= 360.0f) hueFloat -= 360.0f;
+    } else {                              // дискотека: скачки через интервал
+        uint32_t intervalMs = (uint32_t)ledInterval10 * 100;
+        if (now - lastStepMs < intervalMs) return;
+        lastStepMs = now;
+        hueFloat = (float)random(0, 360);
+    }
+
+    uint8_t r, g, b;
+    hsvToRgb8(hueFloat, 1.0f, 1.0f, r, g, b);
+    writePixels((uint8_t)(((uint16_t)r * ledBrightPct) / 100),
+                (uint8_t)(((uint16_t)g * ledBrightPct) / 100),
+                (uint8_t)(((uint16_t)b * ledBrightPct) / 100));
+}
+
+// GET /api/led — состояние; GET/POST /api/led?on=&r=&g=&b=&bright=&mode=&speed=&interval= — установка
 static void handleLed() {
-    if (server.hasArg("on") || server.hasArg("r")) {
+    if (server.hasArg("on") || server.hasArg("r") || server.hasArg("mode")) {
         if (server.hasArg("on"))     ledOn = server.arg("on").toInt() != 0;
         if (server.hasArg("r"))      ledR = (uint8_t)constrain(server.arg("r").toInt(), 0, 255);
         if (server.hasArg("g"))      ledG = (uint8_t)constrain(server.arg("g").toInt(), 0, 255);
         if (server.hasArg("b"))      ledB = (uint8_t)constrain(server.arg("b").toInt(), 0, 255);
         if (server.hasArg("bright")) ledBrightPct = (uint8_t)constrain(server.arg("bright").toInt(), 1, 100);
+        if (server.hasArg("mode")) {
+            ledMode = (uint8_t)constrain(server.arg("mode").toInt(), 0, 2);
+            lastHueTick = millis();
+            lastStepMs = millis();
+        }
+        if (server.hasArg("speed"))    ledSpeedPct = (uint8_t)constrain(server.arg("speed").toInt(), 1, 100);
+        if (server.hasArg("interval")) ledInterval10 = (uint8_t)constrain(server.arg("interval").toInt(), 3, 30);
         applyLeds();
         server.send(200, "application/json", "{\"ok\":true}");
         return;
@@ -274,6 +476,9 @@ static void handleLed() {
     s += ",\"g\":" + String(ledG);
     s += ",\"b\":" + String(ledB);
     s += ",\"bright\":" + String(ledBrightPct);
+    s += ",\"mode\":" + String(ledMode);
+    s += ",\"speed\":" + String(ledSpeedPct);
+    s += ",\"interval\":" + String(ledInterval10);
     s += "}";
     server.send(200, "application/json", s);
 }
@@ -302,10 +507,15 @@ void setup() {
         Serial.println(F("AHT10 не найден — проверьте проводку"));
     }
 
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP(apSsid.c_str(), apPass.c_str());
-    Serial.printf("Wi-Fi AP: %s  адрес: http://%s\n",
-                  apSsid.c_str(), WiFi.softAPIP().toString().c_str());
+    if (wifiMode == "sta" && !staSsid.isEmpty()) {
+        apOn();          // на время попытки (1 минута) настройки остаются доступны
+        staBegin();
+        Serial.printf("Пробую подключиться к Wi-Fi «%s» (1 минута до отката в AP)\n",
+                      staSsid.c_str());
+    } else {
+        wifiMode = "ap";
+        apOn();
+    }
 
     if (MDNS.begin("lemon")) {
         MDNS.addService("http", "tcp", 80);
@@ -325,13 +535,18 @@ void setup() {
     server.on("/api/status", HTTP_GET, handleStatus);
     server.on("/api/config", HTTP_ANY, handleConfig);
     server.on("/api/mode",   HTTP_ANY, handleMode);
-    server.on("/api/wifi",   HTTP_ANY, handleWifi);
+    server.on("/api/wifi",     HTTP_ANY, handleWifi);
+    server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
+    server.on("/api/wifi/mode", HTTP_ANY, handleWifiMode);
+    server.on("/api/wifi/sta",  HTTP_ANY, handleWifiSta);
     server.on("/api/led",    HTTP_ANY, handleLed);
     server.begin();
 }
 
 void loop() {
     server.handleClient();
+    updateWifi();
+    updateLedAnimation();
 
     uint32_t now = millis();
     if (now - lastReadMs >= SENSOR_INTERVAL_MS) {

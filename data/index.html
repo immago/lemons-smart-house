@@ -132,19 +132,63 @@
   /* ---- вкладка подсветки ---- */
   .led-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   .led-preview {
-    width: 56px; height: 56px; border-radius: 50%;
+    width: 56px; height: 56px; border-radius: 50%; cursor: pointer;
     background: #101820; border: 3px solid #2a3644; transition: all .2s;
   }
+  .led-preview.blocked { opacity: .35; }
   .led-field { margin-bottom: 14px; }
   .led-field .name { display: block; color: var(--muted); font-size: .85rem; margin-bottom: 8px; }
   .led-field .name b { color: var(--accent); }
-  .led-field input[type=color] {
-    width: 100%; height: 44px; border: 0; border-radius: 10px;
-    background: #2a3644; padding: 4px; cursor: pointer;
-  }
   .led-field input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); }
 
+  /* ---- цветовой круг (вместо системного пикера) ---- */
+  #wheelOverlay {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(0,0,0,.65);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .wheel-card { background: var(--card); border-radius: 20px; padding: 18px; }
+  .wheel-wrap {
+    position: relative;
+    width: min(72vw, 280px); height: min(72vw, 280px);
+    margin-bottom: 14px;
+  }
+  #wheel { width: 100%; height: 100%; border-radius: 50%; display: block; touch-action: none; }
+  .wheel-dot {
+    position: absolute; width: 18px; height: 18px; border-radius: 50%;
+    border: 3px solid #fff; box-shadow: 0 0 6px rgba(0,0,0,.7);
+    transform: translate(-50%, -50%); pointer-events: none;
+  }
+  .wheel-sliders { display: grid; gap: 10px; margin-bottom: 14px; }
+  .wheel-sliders input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 14px; border-radius: 7px; outline: none;
+    background: #2a3644;
+  }
+  .wheel-sliders input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
+    background: #fff; border: 3px solid #0f1720;
+    box-shadow: 0 0 4px rgba(0,0,0,.6); cursor: pointer;
+  }
+  .wheel-sliders input[type=range]::-moz-range-thumb {
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; border: 3px solid #0f1720; cursor: pointer;
+  }
+  #wheelHue {
+    background: linear-gradient(90deg,
+      #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  }
+
   #offline { text-align: center; color: var(--red); margin-top: 12px; display: none; }
+
+  /* ---- список сетей в настройках ---- */
+  .net-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    width: 100%; border: 0; border-radius: 10px; margin-top: 6px;
+    padding: 10px 12px; background: #2a3644; color: var(--text);
+    font-size: .95rem; cursor: pointer; text-align: left;
+  }
+  .net-item .rssi { color: var(--muted); font-size: .8rem; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -220,15 +264,24 @@
   </div><!-- /page-main -->
 
   <div id="page-light" style="display:none">
-    <h2>Подсветка WS2812B</h2>
+    <h2>Подсветка</h2>
     <div class="scale-card">
+      <div class="modes" id="ledModes" style="margin-bottom:14px">
+        <button data-ledmode="0" class="active">Статичный</button>
+        <button data-ledmode="1">Спектр</button>
+        <button data-ledmode="2">Дискотека</button>
+      </div>
       <div class="led-row">
-        <div class="led-preview" id="ledPreview"></div>
+        <div class="led-preview" id="ledPreview" title="Цвет"></div>
         <button class="pill" id="ledPower">выкл.</button>
       </div>
-      <div class="led-field">
-        <span class="name">Цвет (оба диода синхронно)</span>
-        <input type="color" id="ledColor" value="#ffffff">
+      <div class="led-field" id="fieldSpeed" style="display:none">
+        <span class="name">Скорость: <b id="speedVal">50</b>%</span>
+        <input type="range" id="ledSpeed" min="1" max="100" value="50">
+      </div>
+      <div class="led-field" id="fieldInterval" style="display:none">
+        <span class="name">Интервал: <b id="intervalVal">1.0</b> сек</span>
+        <input type="range" id="ledInterval" min="3" max="30" value="10">
       </div>
       <div class="led-field">
         <span class="name">Яркость: <b id="brightVal">80</b>%</span>
@@ -237,22 +290,61 @@
     </div>
   </div><!-- /page-light -->
 
+  <div id="wheelOverlay" style="display:none">
+    <div class="wheel-card">
+      <div class="wheel-wrap">
+        <canvas id="wheel" width="240" height="240"></canvas>
+        <div class="wheel-dot" id="wheelDot"></div>
+      </div>
+      <div class="wheel-sliders">
+        <input type="range" id="wheelHue" min="0" max="359" value="0" aria-label="Тон">
+        <input type="range" id="wheelSat" min="0" max="100" value="0" aria-label="Насыщенность">
+      </div>
+      <button class="save-btn" id="wheelDone">Готово</button>
+    </div>
+  </div>
+
   <div id="page-settings" style="display:none">
   <header class="topbar">
     <button class="back" id="btnBack">← Назад</button>
     <h1>Настройки</h1>
   </header>
 
-  <h2>Wi-Fi точка доступа</h2>
-  <div class="field">
-    <label for="ssid">Имя точки доступа (SSID)</label>
-    <input type="text" id="ssid" maxlength="32" autocomplete="off">
+  <h2>Wi-Fi</h2>
+  <div class="modes" id="wifiModes" style="grid-template-columns:1fr 1fr">
+    <button data-wifimode="ap" class="active">Точка доступа</button>
+    <button data-wifimode="sta">Подключиться к сети</button>
   </div>
-  <div class="field">
-    <label for="apPass">Пароль (минимум 8 символов, пусто — без пароля)</label>
-    <input type="text" id="apPass" maxlength="63" autocomplete="off">
+  <div class="led-field" id="wifiInfo" style="margin-top:10px"></div>
+
+  <div id="apBlock">
+    <div class="field">
+      <label for="ssid">Имя точки доступа (SSID)</label>
+      <input type="text" id="ssid" maxlength="32" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="apPass">Пароль (минимум 8 символов, пусто — без пароля)</label>
+      <input type="text" id="apPass" maxlength="63" autocomplete="off">
+    </div>
+    <button class="save-btn" id="saveWifi">Сохранить и перезапустить</button>
   </div>
-  <button class="save-btn" id="saveWifi">Сохранить и перезапустить</button>
+
+  <div id="staBlock" style="display:none">
+    <div class="field">
+      <label>Найденные сети</label>
+      <button class="back" id="rescan" style="width:100%">🔍 Сканировать сети</button>
+      <div id="netList" style="margin-top:6px"></div>
+    </div>
+    <div class="field">
+      <label for="staSsid">Сеть (SSID)</label>
+      <input type="text" id="staSsid" maxlength="32" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="staPass">Пароль (минимум 8 символов, пусто — без пароля)</label>
+      <input type="text" id="staPass" maxlength="63" autocomplete="off">
+    </div>
+    <button class="save-btn" id="connectSta">Подключиться</button>
+  </div>
 </div>
 </main>
 
@@ -362,7 +454,7 @@
     elRelay.className = 'pill ' + (state ? 'on' : 'off');
   }
   function highlightMode(m) {
-    document.querySelectorAll('.modes button').forEach(function (b) {
+    document.querySelectorAll('#page-main .modes button').forEach(function (b) {
       b.classList.toggle('active', b.dataset.mode === m);
     });
   }
@@ -376,6 +468,10 @@
         elHum.textContent  = (d.hum  === null) ? '--' : d.hum.toFixed(1);
         setRelayPill(d.relay);
         highlightMode(d.mode);
+        if (typeof d.wifiMode === 'string')  wifiModeDev = d.wifiMode;
+        if (typeof d.wifiState === 'string') wifiState = d.wifiState;
+        if (wifiModeDev === 'sta') staView = true;
+        if ($('page-settings').style.display !== 'none') renderWifi();
         // маркер текущей влажности на шкале
         if (d.hum === null) {
           marker.style.display = 'none';
@@ -396,7 +492,7 @@
       });
   }
 
-  document.querySelectorAll('.modes button').forEach(function (b) {
+  document.querySelectorAll('#page-main .modes button').forEach(function (b) {
     b.addEventListener('click', function () {
       fetch('api/mode?m=' + b.dataset.mode, { cache: 'no-store' })
         .then(refresh)
@@ -424,11 +520,116 @@
   });
 
   // ---- настройки Wi-Fi ----
-  $('btnSettings').addEventListener('click', function () {
-    showPage('settings');
+  var wifiModeDev = 'ap', wifiState = 'ap', staView = false;
+
+  function renderWifi() {
+    var view = staView ? 'sta' : wifiModeDev;
+    document.querySelectorAll('#wifiModes button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.wifimode === view);
+    });
+    $('apBlock').style.display  = view === 'ap'  ? '' : 'none';
+    $('staBlock').style.display = view === 'sta' ? '' : 'none';
+    var st = wifiState === 'connected' ? 'подключено к сети' :
+             wifiState === 'connecting' ? 'подключение…' : 'точка доступа';
+    $('wifiInfo').textContent = 'Текущий режим: ' + st;
+  }
+
+  function loadWifi() {
     fetch('api/wifi', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) { $('ssid').value = d.ssid || ''; $('apPass').value = d.pass || ''; })
+      .catch(function () {});
+    fetch('api/wifi/sta', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { $('staSsid').value = d.ssid || ''; })
+      .catch(function () {});
+  }
+
+  $('btnSettings').addEventListener('click', function () {
+    showPage('settings');
+    loadWifi();
+    renderWifi();
+  });
+
+  document.querySelectorAll('#wifiModes button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var m = b.dataset.wifimode;
+      if (m === 'sta') {
+        // переключаем вид на выбор сети; подключение — кнопкой «Подключиться»
+        staView = true;
+        renderWifi();
+        return;
+      }
+      fetch('api/wifi/mode?m=ap', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.ok) {
+            staView = false; wifiModeDev = 'ap'; wifiState = 'ap';
+            renderWifi();
+            showToast('Режим точки доступа ✓', 'ok');
+          } else {
+            showToast(d.error || 'Ошибка', 'err');
+          }
+        })
+        .catch(function () { showToast('Нет связи с устройством', 'err'); });
+    });
+  });
+
+  $('rescan').addEventListener('click', function () {
+    var list = $('netList');
+    list.textContent = 'Сканирую…';
+    fetch('api/wifi/scan', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (nets) {
+        list.textContent = '';
+        if (!nets.length) {
+          list.textContent = 'Сети не найдены';
+          return;
+        }
+        nets.sort(function (a, b) { return b.rssi - a.rssi; });
+        nets.forEach(function (n) {
+          var b = document.createElement('button');
+          b.className = 'net-item';
+          var left = document.createElement('span');
+          left.textContent = (n.enc ? '🔒 ' : '') + n.ssid;
+          var right = document.createElement('span');
+          right.className = 'rssi';
+          right.textContent = n.rssi + ' dBm';
+          b.appendChild(left);
+          b.appendChild(right);
+          b.addEventListener('click', function () {
+            $('staSsid').value = n.ssid;
+            showToast(n.enc ? 'Введите пароль и нажмите «Подключиться»'
+                            : 'Открытая сеть — нажмите «Подключиться»', 'ok');
+          });
+          list.appendChild(b);
+        });
+      })
+      .catch(function () {
+        list.textContent = 'Нет связи с устройством';
+      });
+  });
+
+  $('connectSta').addEventListener('click', function () {
+    var ssid = $('staSsid').value.trim();
+    var pass = $('staPass').value;
+    if (!ssid) {
+      showToast('Выберите сеть из списка или введите имя', 'err');
+      return;
+    }
+    fetch('api/wifi/sta?ssid=' + encodeURIComponent(ssid) +
+          '&pass=' + encodeURIComponent(pass), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) {
+          staView = true; wifiModeDev = 'sta'; wifiState = 'connecting';
+          renderWifi();
+          showToast('Подключаюсь к «' + ssid + '»… через 1 минуту без сети ' +
+                    'вернусь в точку доступа', 'ok');
+        } else {
+          showToast(d.error || 'Ошибка', 'err');
+        }
+      })
       .catch(function () { showToast('Нет связи с устройством', 'err'); });
   });
   $('btnBack').addEventListener('click', function () {
@@ -437,23 +638,96 @@
   });
 
   // ---- подсветка WS2812B (два диода синхронно) ----
-  var ledOn = false, ledR = 255, ledG = 255, ledB = 255, ledBright = 80;
+  var hue = 0, sat = 0;              // цветовой круг: hue 0..360, sat 0..1
+  var ledOn = false, ledBright = 80;
+  var ledMode = 0, ledSpeed = 50, ledInterval10 = 10;
   var ledLoaded = false, ledTimer = null;
+  var wheelBase = null;
 
-  function hexToRgb(hex) {
-    var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
-    return m ? { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) }
-             : { r: 255, g: 255, b: 255 };
+  function hsvToRgb(h, s, v) {
+    var c = v * s;
+    var x = c * (1 - Math.abs((h / 60) % 2 - 1));
+    var m = v - c;
+    var r = 0, g = 0, b = 0;
+    if (h < 60)       { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else              { r = c; b = x; }
+    return {
+      r: Math.round((r + m) * 255),
+      g: Math.round((g + m) * 255),
+      b: Math.round((b + m) * 255)
+    };
   }
-  function rgbToHex(r, g, b) {
-    function h(v) { var s = v.toString(16); return s.length < 2 ? '0' + s : s; }
-    return '#' + h(r) + h(g) + h(b);
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, h = 0;
+    if (d) {
+      if (max === r)      h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else                h = (r - g) / d + 4;
+      h *= 60;
+      if (h < 0) h += 360;
+    }
+    return { h: h, s: max ? d / max : 0 };
   }
+  function fullRgb()  { return hsvToRgb(hue, sat, 1); }
+  function shownRgb() { return hsvToRgb(hue, sat, ledBright / 100); }
+
+  // доля радиуса в центре, остающейся белой (без бежевого оттенка)
+  var WHEEL_WHITE = 0.18;
+
+  // круг рисуется один раз: hue по углу, sat по радиусу, value=1 — чёрного нет
+  function drawWheelBase() {
+    var cv = $('wheel'), n = cv.width;
+    var img = cv.getContext('2d').createImageData(n, n);
+    var c = n / 2;
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        var dx = (x - c) / c, dy = (y - c) / c;
+        var rad = Math.sqrt(dx * dx + dy * dy);
+        var i = (y * n + x) * 4;
+        if (rad <= 1) {
+          var h = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+          var s = rad <= WHEEL_WHITE ? 0 : (rad - WHEEL_WHITE) / (1 - WHEEL_WHITE);
+          var rgb = hsvToRgb(h, Math.min(s, 1), 1);
+          img.data[i] = rgb.r; img.data[i + 1] = rgb.g;
+          img.data[i + 2] = rgb.b; img.data[i + 3] = 255;
+        }
+      }
+    }
+    wheelBase = img;
+  }
+
+  // ползунки под колесом: значения + градиенты «в цветах положения»
+  function renderWheelControls() {
+    $('wheelHue').value = Math.round(hue);
+    $('wheelSat').value = Math.round(sat * 100);
+    var c = hsvToRgb(hue, 1, 1);
+    $('wheelSat').style.background =
+      'linear-gradient(90deg, #fff, rgb(' + c.r + ',' + c.g + ',' + c.b + '))';
+  }
+
+  function renderWheel() {
+    if (!wheelBase) drawWheelBase();
+    $('wheel').getContext('2d').putImageData(wheelBase, 0, 0);
+    var a = hue * Math.PI / 180;
+    var dot = $('wheelDot');
+    dot.style.left = (50 + Math.cos(a) * sat * 50) + '%';
+    dot.style.top  = (50 + Math.sin(a) * sat * 50) + '%';
+    var c = fullRgb();
+    dot.style.background = 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
+    renderWheelControls();
+  }
+
   function renderLed() {
     var pv = $('ledPreview');
+    var c = shownRgb();
     if (ledOn) {
-      pv.style.background = 'rgb(' + ledR + ',' + ledG + ',' + ledB + ')';
-      pv.style.boxShadow = '0 0 22px rgba(' + ledR + ',' + ledG + ',' + ledB + ',.55)';
+      pv.style.background = 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
+      pv.style.boxShadow = '0 0 22px rgba(' + c.r + ',' + c.g + ',' + c.b + ',.55)';
     } else {
       pv.style.background = '#101820';
       pv.style.boxShadow = 'none';
@@ -462,36 +736,122 @@
     p.textContent = ledOn ? 'ВКЛ' : 'выкл.';
     p.className = 'pill ' + (ledOn ? 'on' : 'off');
     $('brightVal').textContent = ledBright;
+    if ($('wheelOverlay').style.display !== 'none') renderWheel();
   }
+
   function sendLed() {
     clearTimeout(ledTimer);
     ledTimer = setTimeout(function () {
-      fetch('api/led?on=' + (ledOn ? 1 : 0) + '&r=' + ledR + '&g=' + ledG +
-            '&b=' + ledB + '&bright=' + ledBright, { cache: 'no-store' })
+      var c = fullRgb();
+      fetch('api/led?on=' + (ledOn ? 1 : 0) + '&r=' + c.r + '&g=' + c.g +
+            '&b=' + c.b + '&bright=' + ledBright +
+            '&mode=' + ledMode + '&speed=' + ledSpeed +
+            '&interval=' + ledInterval10, { cache: 'no-store' })
         .catch(function () { showToast('Нет связи с устройством', 'err'); });
     }, 250);
   }
+
   function loadLed() {
     fetch('api/led', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d || typeof d.on !== 'boolean' || typeof d.r !== 'number') return;
-        ledOn = d.on; ledR = d.r; ledG = d.g; ledB = d.b; ledBright = d.bright;
+        ledOn = d.on; ledBright = d.bright;
+        if (typeof d.mode === 'number')     ledMode = d.mode;
+        if (typeof d.speed === 'number')   ledSpeed = d.speed;
+        if (typeof d.interval === 'number') ledInterval10 = d.interval;
+        var hsv = rgbToHsv(d.r, d.g, d.b);
+        hue = hsv.h; sat = hsv.s;
         ledLoaded = true;
-        $('ledColor').value = rgbToHex(ledR, ledG, ledB);
         $('ledBright').value = ledBright;
+        $('ledSpeed').value = ledSpeed;
+        $('speedVal').textContent = ledSpeed;
+        $('ledInterval').value = ledInterval10;
+        $('intervalVal').textContent = (ledInterval10 / 10).toFixed(1);
+        renderLedModes();
         renderLed();
       })
       .catch(function () { showToast('Нет связи с устройством', 'err'); });
   }
 
+  // ---- цветовой круг: вызов по нажатию на кружок-превью ----
+  function renderLedModes() {
+    document.querySelectorAll('#ledModes button').forEach(function (b) {
+      b.classList.toggle('active', +b.dataset.ledmode === ledMode);
+    });
+    $('fieldSpeed').style.display    = ledMode === 1 ? '' : 'none';
+    $('fieldInterval').style.display = ledMode === 2 ? '' : 'none';
+    $('ledPreview').classList.toggle('blocked', ledMode !== 0);
+  }
+  document.querySelectorAll('#ledModes button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      ledMode = +b.dataset.ledmode;
+      renderLedModes(); sendLed();
+    });
+  });
+  $('ledSpeed').addEventListener('input', function () {
+    ledSpeed = +this.value;
+    $('speedVal').textContent = ledSpeed;
+    sendLed();
+  });
+  $('ledInterval').addEventListener('input', function () {
+    ledInterval10 = +this.value;
+    $('intervalVal').textContent = (ledInterval10 / 10).toFixed(1);
+    sendLed();
+  });
+
+  function openWheel() {
+    if (ledMode !== 0) {
+      showToast('Цвет доступен в режиме «Статичный»', 'err');
+      return;
+    }
+    $('wheelOverlay').style.display = 'flex';
+    renderWheel();
+  }
+  function closeWheel() {
+    $('wheelOverlay').style.display = 'none';
+  }
+  $('ledPreview').addEventListener('click', openWheel);
+  $('wheelDone').addEventListener('click', closeWheel);
+  $('wheelOverlay').addEventListener('click', function (e) {
+    if (e.target === this) closeWheel();
+  });
+
+  (function bindWheel() {
+    var cv = $('wheel'), dragging = false;
+    function pick(e) {
+      var r = cv.getBoundingClientRect();
+      var dx = (e.clientX - r.left) / r.width * 2 - 1;
+      var dy = (e.clientY - r.top) / r.height * 2 - 1;
+      hue = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+      var rad = Math.sqrt(dx * dx + dy * dy);
+      sat = rad <= WHEEL_WHITE ? 0
+          : Math.min((rad - WHEEL_WHITE) / (1 - WHEEL_WHITE), 1);
+      renderWheel(); renderLed(); sendLed();
+    }
+    cv.addEventListener('pointerdown', function (e) {
+      dragging = true;
+      cv.setPointerCapture(e.pointerId);
+      pick(e);
+      e.preventDefault();
+    });
+    cv.addEventListener('pointermove', function (e) { if (dragging) pick(e); });
+    cv.addEventListener('pointerup',   function () { dragging = false; });
+    cv.addEventListener('pointercancel', function () { dragging = false; });
+  })();
+
+  // ползунки колеса: обновление синхронно с кругом и превью
+  $('wheelHue').addEventListener('input', function () {
+    hue = +this.value;
+    renderWheel(); renderLed(); sendLed();
+  });
+  $('wheelSat').addEventListener('input', function () {
+    sat = this.value / 100;
+    renderWheel(); renderLed(); sendLed();
+  });
+
   $('ledPower').addEventListener('click', function () {
     ledOn = !ledOn; renderLed(); sendLed();
-  });
-  $('ledColor').addEventListener('input', function () {
-    var c = hexToRgb(this.value);
-    ledR = c.r; ledG = c.g; ledB = c.b;
-    renderLed(); sendLed();
   });
   $('ledBright').addEventListener('input', function () {
     ledBright = +this.value; renderLed(); sendLed();
