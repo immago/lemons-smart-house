@@ -13,6 +13,9 @@
 *.bak
 CMakeListsPrivate.txt
 cmake-build-*/
+# бинарники portable-установщика в папке firmware\ — часть поставки
+firmware/*.bin
+firmware/esptool.exe
 
 # ---- VS Code ----
 .vscode/.browse.c_cpp.log
