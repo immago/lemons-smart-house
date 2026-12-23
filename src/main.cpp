@@ -103,6 +103,9 @@ uint32_t watchMs = 0;
 const uint32_t WATER_CHECK_MS = 120000;  // 2 минуты
 const float    WATER_RISE     = 3.0f;    // минимум роста влажности, %
 
+// Сброс настроек по сериям выключений/включений питания
+static void writeBootFile(int count, bool quick);   // forward declaration
+
 // ---------------------- Управление ----------------------
 static void applyRelay() {
     digitalWrite(RELAY_PIN, relayOn ? RELAY_ACTIVE : !RELAY_ACTIVE);
@@ -293,6 +296,7 @@ static void handleWifi() {
         saveConfig();
         server.send(200, "application/json", "{\"ok\":true}");
         delay(1000);
+        writeBootFile(0, false);   // программный перезапуск не считается выключением
         ESP.restart();
         return;
     }
@@ -576,6 +580,56 @@ static void handleWater() {
     server.send(200, "application/json", s);
 }
 
+// ---------------------- Сброс настроек по выключениям ----------------------
+// Если устройство выключить/включить 5 раз подряд быстро (каждая сессия
+// короче 30 секунд), настройки сбрасываются на значения по умолчанию.
+// Счётчик живёт в /boot.json; программный перезапуск (сохранение Wi-Fi)
+// серию не набирает.
+static bool    stableWritten = false;
+const uint32_t STABLE_MS = 30000;
+
+static void writeBootFile(int count, bool quick) {
+    File f = LittleFS.open("/boot.json", "w");
+    if (!f) return;
+    f.printf("{\"count\":%d,\"quick\":%s}", count, quick ? "true" : "false");
+    f.close();
+}
+
+static void loadDefaults() {
+    humOn  = 55.0f;
+    humOff = 65.0f;
+    mode   = MODE_AUTO;
+    apSsid = "Lemon home AP";
+    apPass = "lemon1234";
+    wifiMode = "ap";
+    staSsid = "";
+    staPass = "";
+    waterCheckEnabled = true;
+}
+
+// Вернуть число быстрых выключений подряд (включая текущий запуск)
+static int bootCycleCount() {
+    if (!LittleFS.exists("/boot.json")) {
+        writeBootFile(1, true);
+        return 1;
+    }
+    File f = LittleFS.open("/boot.json", "r");
+    if (!f) {
+        writeBootFile(1, true);
+        return 1;
+    }
+    String c = f.readString();
+    f.close();
+    bool quick = true;
+    readBool(c, "quick", quick);
+    float nf = 0;
+    readNumber(c, "count", nf);
+    int prev = quick ? (int)nf : 0;   // прошлая сессия была длинной — серия прервана
+    int cur = prev + 1;
+    writeBootFile(cur, true);
+    return cur;
+}
+
 // ---------------------- Setup / Loop ----------------------
 void setup() {
     Serial.begin(112500);
@@ -593,6 +647,16 @@ void setup() {
         Serial.println(F("Ошибка монтирования LittleFS"));
     }
     loadConfig();
+
+    // Заводской сброс: 5 быстрых выключений/включений подряд
+    int cycles = bootCycleCount();
+    if (cycles >= 5) {
+        LittleFS.remove("/config.json");
+        LittleFS.remove("/boot.json");
+        loadDefaults();
+        writeBootFile(1, true);
+        Serial.println(F("5 быстрых выключений подряд — настройки сброшены"));
+    }
 
     Wire.begin(D2, D1);        // SDA = GPIO4, SCL = GPIO5
     Wire.setClock(100000);
@@ -643,6 +707,13 @@ void loop() {
     updateLedAnimation();
 
     uint32_t now = millis();
+
+    // сессия длилась 30+ секунд — следующая серия отсчёта начинается с нуля
+    if (!stableWritten && now >= STABLE_MS) {
+        stableWritten = true;
+        writeBootFile(0, false);
+    }
+
     if (now - lastReadMs >= SENSOR_INTERVAL_MS) {
         lastReadMs = now;
 
