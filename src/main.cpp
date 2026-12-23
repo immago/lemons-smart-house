@@ -94,12 +94,25 @@ bool           apActive  = false;
 uint32_t       staStartMs = 0;
 const uint32_t STA_TIMEOUT_MS = 60000;   // 1 минута до отката в точку доступа
 
+// Проверка воды: увлажнитель включён, но влажность 2 минуты не растёт
+bool     waterCheck = false;        // состояние проверки (в память НЕ пишется)
+bool     waterCheckEnabled = true;  // отключается в настройках (сохраняется)
+bool     waterWatchActive = false;
+float    watchHum = 0;
+uint32_t watchMs = 0;
+const uint32_t WATER_CHECK_MS = 120000;  // 2 минуты
+const float    WATER_RISE     = 3.0f;    // минимум роста влажности, %
+
 // ---------------------- Управление ----------------------
 static void applyRelay() {
     digitalWrite(RELAY_PIN, relayOn ? RELAY_ACTIVE : !RELAY_ACTIVE);
 }
 
 static void updateControl() {
+    if (waterCheck) {          // состояние проверки: увлажнитель выключен
+        relayOn = false;
+        return;
+    }
     if (mode == MODE_ON) {
         relayOn = true;
     } else if (mode == MODE_OFF) {
@@ -129,10 +142,11 @@ static void saveConfig() {
         return;
     }
     f.printf("{\"humOn\":%.1f,\"humOff\":%.1f,\"ssid\":\"%s\",\"pass\":\"%s\",\"mode\":\"%s\","
-             "\"wifiMode\":\"%s\",\"staSsid\":\"%s\",\"staPass\":\"%s\"}",
+             "\"wifiMode\":\"%s\",\"staSsid\":\"%s\",\"staPass\":\"%s\",\"waterCheck\":%s}",
              humOn, humOff, jsonEscape(apSsid).c_str(), jsonEscape(apPass).c_str(),
              modeStr(mode), wifiMode.c_str(),
-             jsonEscape(staSsid).c_str(), jsonEscape(staPass).c_str());
+             jsonEscape(staSsid).c_str(), jsonEscape(staPass).c_str(),
+             waterCheckEnabled ? "true" : "false");
     f.close();
 }
 
@@ -151,6 +165,14 @@ static bool readString(const String &src, const char *key, String &out) {
     int end = src.indexOf('"', idx + (int)pattern.length());
     if (end < 0) return false;
     out = src.substring(idx + (int)pattern.length(), end);
+    return true;
+}
+
+static bool readBool(const String &src, const char *key, bool &out) {
+    String pattern = String('"') + key + "\":";
+    int idx = src.indexOf(pattern);
+    if (idx < 0) return false;
+    out = src.substring(idx + pattern.length()).startsWith("true");
     return true;
 }
 
@@ -174,6 +196,7 @@ static void loadConfig() {
     String sSsid, sPass;
     if (readString(content, "staSsid", sSsid) && sSsid.length() <= 32) staSsid = sSsid;
     if (readString(content, "staPass", sPass) && sPass.length() <= 63) staPass = sPass;
+    readBool(content, "waterCheck", waterCheckEnabled);
     Serial.printf("Загружены пороги: humOn=%.0f%%, humOff=%.0f%%, режим=%s\n",
                   humOn, humOff, modeStr(mode));
 }
@@ -201,7 +224,10 @@ static String statusJson() {
     s += ",\"ip\":\"";
     s += (wifiState == WS_STA_CONNECTED) ? WiFi.localIP().toString()
                                            : WiFi.softAPIP().toString();
-    s += "\"}";
+    s += "\"";
+    s += ",\"water\":"; s += waterCheck ? "true" : "false";
+    s += ",\"waterCheck\":"; s += waterCheckEnabled ? "true" : "false";
+    s += "}";
     return s;
 }
 
@@ -428,6 +454,19 @@ static void hsvToRgb8(float h, float s, float v,
 
 // Анимация для режимов спектр/дискотека; вызывается из loop()
 static void updateLedAnimation() {
+    if (waterCheck) {
+        // проверка воды: тусклая красная плавная пульсация раз в 2 сек
+        static uint32_t lastPulseMs = 0;
+        uint32_t now = millis();
+        if (now - lastPulseMs >= 50) {
+            lastPulseMs = now;
+            float t = (float)(now % 2000) / 2000.0f;
+            float pulse = (1.0f - cos(6.2831853f * t)) * 0.5f;  // 0..1 плавно
+            float level = 0.08f + 0.30f * pulse;                // тусклый красный
+            writePixels((uint8_t)(255 * level), 0, 0);
+        }
+        return;
+    }
     if (!ledOn || ledMode == 0) return;
     uint32_t now = millis();
 
@@ -479,6 +518,60 @@ static void handleLed() {
     s += ",\"mode\":" + String(ledMode);
     s += ",\"speed\":" + String(ledSpeedPct);
     s += ",\"interval\":" + String(ledInterval10);
+    s += "}";
+    server.send(200, "application/json", s);
+}
+
+// ---------------------- Проверка воды ----------------------
+// Наблюдатель: если увлажнитель включён и 2 минуты влажность не растёт
+// хотя бы на 3% — переводим в состояние проверки. Вызывается из loop().
+static void updateWaterWatch(uint32_t now) {
+    if (!waterCheckEnabled || waterCheck || isnan(curHum)) {
+        waterWatchActive = false;
+        return;
+    }
+    if (!relayOn) {
+        waterWatchActive = false;
+        return;
+    }
+    if (!waterWatchActive) {
+        waterWatchActive = true;
+        watchHum = curHum;
+        watchMs = now;
+    } else if (curHum >= watchHum + WATER_RISE) {
+        watchHum = curHum;      // влажность растёт — таймер сбрасывается
+        watchMs = now;
+    } else if (now - watchMs >= WATER_CHECK_MS) {
+        waterCheck = true;
+        waterWatchActive = false;
+        Serial.println(F("Влажность не растёт 2 минуты — состояние проверки"));
+    }
+}
+
+// GET /api/water/reset — сбросить проверку; /api/water/check?on=0|1 — вкл/выкл проверки
+static void handleWater() {
+    if (server.hasArg("reset")) {
+        waterCheck = false;
+        waterWatchActive = false;
+        applyLeds();
+        updateControl();
+        applyRelay();
+        server.send(200, "application/json", "{\"ok\":true}");
+        return;
+    }
+    if (server.hasArg("check")) {
+        waterCheckEnabled = server.arg("check").toInt() != 0;
+        if (!waterCheckEnabled) waterCheck = false;
+        if (!waterCheckEnabled) waterWatchActive = false;
+        applyLeds();
+        updateControl();
+        applyRelay();
+        saveConfig();
+        server.send(200, "application/json", "{\"ok\":true}");
+        return;
+    }
+    String s = "{\"check\":"; s += waterCheckEnabled ? "true" : "false";
+    s += ",\"water\":"; s += waterCheck ? "true" : "false";
     s += "}";
     server.send(200, "application/json", s);
 }
@@ -540,6 +633,7 @@ void setup() {
     server.on("/api/wifi/mode", HTTP_ANY, handleWifiMode);
     server.on("/api/wifi/sta",  HTTP_ANY, handleWifiSta);
     server.on("/api/led",    HTTP_ANY, handleLed);
+    server.on("/api/water",  HTTP_ANY, handleWater);
     server.begin();
 }
 
@@ -560,6 +654,7 @@ void loop() {
                           curTemp, curHum, relayOn ? "ВКЛ" : "выкл");
             updateControl();
             applyRelay();
+            updateWaterWatch(now);
         } else {
             Serial.println(F("Ошибка чтения AHT10"));
         }

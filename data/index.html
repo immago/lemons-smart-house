@@ -189,6 +189,15 @@
     font-size: .95rem; cursor: pointer; text-align: left;
   }
   .net-item .rssi { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+
+  /* ---- плашка «Проверьте воду» ---- */
+  .water-badge {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    background: rgba(255,107,107,.15); border: 1px solid rgba(255,107,107,.5);
+    color: var(--red); border-radius: 14px; padding: 12px; margin-bottom: 12px;
+    font-weight: 600; cursor: pointer;
+  }
+  .water-badge svg { width: 20px; height: 20px; fill: currentColor; }
 </style>
 </head>
 <body>
@@ -213,6 +222,11 @@
   </nav>
 
   <div id="page-main">
+  <div id="waterBadge" class="water-badge" style="display:none" role="button" tabindex="0"
+       title="Нажмите, чтобы сбросить проверку">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.15.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    <span>Проверьте воду</span>
+  </div>
   <section class="cards">
     <div class="card">
       <div class="value" id="temp">--</div>
@@ -309,6 +323,14 @@
     <button class="back" id="btnBack">← Назад</button>
     <h1>Настройки</h1>
   </header>
+
+  <h2>Обслуживание</h2>
+  <div class="field" style="display:flex; align-items:center; justify-content:space-between">
+    <label style="margin:0">Проверка воды<br>
+      <span style="color:var(--muted); font-size:.78rem">увлажнитель включён,
+      влажность 2 мин не растёт — тревога</span></label>
+    <button class="pill" id="waterToggle">…</button>
+  </div>
 
   <h2>Wi-Fi</h2>
   <div class="modes" id="wifiModes" style="grid-template-columns:1fr 1fr">
@@ -468,6 +490,12 @@
         elHum.textContent  = (d.hum  === null) ? '--' : d.hum.toFixed(1);
         setRelayPill(d.relay);
         highlightMode(d.mode);
+        $('waterBadge').style.display = d.water ? 'flex' : 'none';
+        if (typeof d.waterCheck === 'boolean') {
+          waterCheckEn = d.waterCheck;
+          $('waterToggle').textContent = d.waterCheck ? 'вкл.' : 'выкл.';
+          $('waterToggle').className = 'pill ' + (d.waterCheck ? 'on' : 'off');
+        }
         if (typeof d.wifiMode === 'string')  wifiModeDev = d.wifiMode;
         if (typeof d.wifiState === 'string') wifiState = d.wifiState;
         if (wifiModeDev === 'sta') staView = true;
@@ -855,6 +883,27 @@
   });
   $('ledBright').addEventListener('input', function () {
     ledBright = +this.value; renderLed(); sendLed();
+  });
+
+  // ---- проверка воды ----
+  var waterCheckEn = true;
+  $('waterBadge').addEventListener('click', function () {
+    fetch('api/water?reset=1', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) showToast('Проверка сброшена', 'ok');
+        refresh();
+      })
+      .catch(function () { showToast('Нет связи с устройством', 'err'); });
+  });
+  $('waterToggle').addEventListener('click', function () {
+    fetch('api/water?check=' + (waterCheckEn ? 0 : 1), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) refresh();
+        else showToast('Ошибка', 'err');
+      })
+      .catch(function () { showToast('Нет связи с устройством', 'err'); });
   });
   $('saveWifi').addEventListener('click', function () {
     var ssid = $('ssid').value.trim();
